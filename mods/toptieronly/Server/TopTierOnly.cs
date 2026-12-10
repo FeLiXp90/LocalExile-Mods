@@ -1,7 +1,7 @@
 // ============================================================================
-// Top Tier Only (toptieronly) for LocalExile (0.7.3-beta) — v1.4.1
+// Top Tier Only (toptieronly) for LocalExile (0.7.3-beta) — v1.5.0
 // ============================================================================
-// Author: F.Becalli
+// Author: FBecalli
 //
 // Layout:
 //   [Mod Base]
@@ -18,6 +18,7 @@
 //     - Crafting Bench (PerfectCraftingBench)
 //     - Unique (MaxUniqueRolls)
 //     - Implicit (MaxImplicitRolls)
+//     - Base Item Percentile (MaxBasePercentile)
 //   [Exclude]
 //     - Exclude Maps (ExcludeMaps)
 // ============================================================================
@@ -41,7 +42,8 @@ public sealed class TopTierOnlyMod : IMod
         bool MaxRollsGroundDrops = false,
         bool PerfectCraftingBench = true,
         bool MaxUniqueRolls = true,
-        bool MaxImplicitRolls = true
+        bool MaxImplicitRolls = true,
+        bool MaxBasePercentile = true
     );
 
     sealed record ExcludeGroup(
@@ -62,6 +64,7 @@ public sealed class TopTierOnlyMod : IMod
     bool _perfectCraftingBench;
     bool _maxUniqueRolls;
     bool _maxImplicitRolls;
+    bool _maxBasePercentile;
     bool _excludeMaps;
 
     IModContext _mod = null!;
@@ -82,15 +85,18 @@ public sealed class TopTierOnlyMod : IMod
         Volatile.Write(ref _perfectCraftingBench, maxRolls.PerfectCraftingBench);
         Volatile.Write(ref _maxUniqueRolls, maxRolls.MaxUniqueRolls);
         Volatile.Write(ref _maxImplicitRolls, maxRolls.MaxImplicitRolls);
+        Volatile.Write(ref _maxBasePercentile, maxRolls.MaxBasePercentile);
         Volatile.Write(ref _excludeMaps, exclude.ExcludeMaps);
 
         string id = mod.Manifest.Id;
 
-        // 1. Currency Orb crafting (including Divine, Vaal, and Hinekora's Lock preview)
+        // 1. Currency Orb crafting (Base Item Percentile applies specifically to Sacred Orb)
         GameEvents.CurrencyCrafted.Add(id, ctx =>
         {
             if (!Volatile.Read(ref _enabled))
                 return;
+
+            bool isSacredOrb = Program.Items.ByHash(ctx.CurrencyTypeHash)?.Id == CurrencyEffects.SacredOrb;
 
             ctx.Result = ProcessItem(
                 before: ctx.Before,
@@ -101,6 +107,7 @@ public sealed class TopTierOnlyMod : IMod
                 maximizeExplicitValues: Volatile.Read(ref _maxRollsCurrency),
                 maximizeUniques: Volatile.Read(ref _maxUniqueRolls),
                 maximizeImplicits: Volatile.Read(ref _maxImplicitRolls),
+                maximizeBaseDefence: Volatile.Read(ref _maxBasePercentile) && isSacredOrb,
                 excludeMaps: Volatile.Read(ref _excludeMaps));
         });
 
@@ -145,7 +152,7 @@ public sealed class TopTierOnlyMod : IMod
             await Program.Send(player, pkt, $"0x00bf TopTierOnly perfect bench craft {updated.Id}");
         });
 
-        // 3. Ground Drops (runs whenever any ground-loot rule is enabled)
+        // 3. Ground Drops (Base Percentile applies when ground-loot tier or max-roll is enabled)
         GameEvents.GroundItemPreparing.Add(id, (_, item) =>
         {
             if (!Volatile.Read(ref _enabled))
@@ -155,8 +162,9 @@ public sealed class TopTierOnlyMod : IMod
             bool maxGroundRolls = Volatile.Read(ref _maxRollsGroundDrops);
             bool maxUniques = Volatile.Read(ref _maxUniqueRolls);
             bool maxImplicits = Volatile.Read(ref _maxImplicitRolls);
+            bool maxGroundBase = Volatile.Read(ref _maxBasePercentile) && (promoteGroundTier || maxGroundRolls);
 
-            if (!promoteGroundTier && !maxGroundRolls && !maxUniques && !maxImplicits)
+            if (!promoteGroundTier && !maxGroundRolls && !maxUniques && !maxImplicits && !maxGroundBase)
                 return item;
 
             return ProcessItem(
@@ -168,6 +176,7 @@ public sealed class TopTierOnlyMod : IMod
                 maximizeExplicitValues: maxGroundRolls,
                 maximizeUniques: maxUniques,
                 maximizeImplicits: maxImplicits,
+                maximizeBaseDefence: maxGroundBase,
                 excludeMaps: Volatile.Read(ref _excludeMaps));
         });
 
@@ -239,6 +248,14 @@ public sealed class TopTierOnlyMod : IMod
             return conn.Commands!.Reply($"[Top Tier Only] Max Rolls - Implicit: {State(next)}.");
         });
 
+        GameEvents.Command(id, "tto_base", "/tto_base - Toggle Max Rolls for Base Item Percentile", (conn, args) =>
+        {
+            bool next = !Volatile.Read(ref _maxBasePercentile);
+            Volatile.Write(ref _maxBasePercentile, next);
+            Save();
+            return conn.Commands!.Reply($"[Top Tier Only] Max Rolls - Base Item Percentile: {State(next)}.");
+        });
+
         GameEvents.Command(id, "tto_maps", "/tto_maps - Toggle Exclude Maps", (conn, args) =>
         {
             bool next = !Volatile.Read(ref _excludeMaps);
@@ -247,7 +264,7 @@ public sealed class TopTierOnlyMod : IMod
             return conn.Commands!.Reply($"[Top Tier Only] Exclude Maps: {(next ? "ON (Maps ignored)" : "OFF (Affects maps)")}.");
         });
 
-        mod.Log($"Top Tier Only v1.4.1 loaded: Status={_enabled}, CurrencyTier={_craftItems}, GroundLootTier={_applyToGroundDrops}, MaxCurrency={_maxRollsCurrency}, MaxGroundLoot={_maxRollsGroundDrops}, Bench={_perfectCraftingBench}, Unique={_maxUniqueRolls}, Implicit={_maxImplicitRolls}, ExcludeMaps={_excludeMaps}");
+        mod.Log($"Top Tier Only v1.5.0 loaded: Status={_enabled}, CurrencyTier={_craftItems}, GroundLootTier={_applyToGroundDrops}, MaxCurrency={_maxRollsCurrency}, MaxGroundLoot={_maxRollsGroundDrops}, Bench={_perfectCraftingBench}, Unique={_maxUniqueRolls}, Implicit={_maxImplicitRolls}, BasePercentile={_maxBasePercentile}, ExcludeMaps={_excludeMaps}");
     }
 
     static bool IsMapBase(uint typeHash)
@@ -303,23 +320,34 @@ public sealed class TopTierOnlyMod : IMod
         bool maximizeExplicitValues,
         bool maximizeUniques,
         bool maximizeImplicits,
+        bool maximizeBaseDefence,
         bool excludeMaps)
     {
-        if (result.Mods.Count == 0)
-            return result;
-
         var catalog = Program.Items;
-        if (catalog.ByHash(result.TypeHash) is not { } baseType || !baseType.Components.Contains("Mods"))
+        if (catalog.ByHash(result.TypeHash) is not { } baseType)
             return result;
 
         if (excludeMaps && (baseType.Class is "Map" or "MiscMapItem" || baseType.Components.Contains("Map")))
             return result;
 
+        Item working = result;
+
+        // Base Item Defence Percentile (Armour component: 0..31, where 31 = MaximumDefenceBaseRoll)
+        if (maximizeBaseDefence
+            && baseType.Components.Contains("Armour")
+            && working.DefenceBaseRoll < Item.MaximumDefenceBaseRoll)
+        {
+            working = working with { DefenceBaseRoll = Item.MaximumDefenceBaseRoll };
+        }
+
+        if (working.Mods.Count == 0 || !baseType.Components.Contains("Mods"))
+            return working;
+
         var modCatalog = catalog.Mods;
         var allMods = modCatalog.All;
-        var fractured = result.FracturedIndexes();
-        bool isUnique = result.Rarity == ItemRarity.Unique;
-        bool isMagicOrRare = result.Rarity is ItemRarity.Magic or ItemRarity.Rare;
+        var fractured = working.FracturedIndexes();
+        bool isUnique = working.Rarity == ItemRarity.Unique;
+        bool isMagicOrRare = working.Rarity is ItemRarity.Magic or ItemRarity.Rare;
 
         var preservedExplicits = new Dictionary<ushort, int>();
         if (onlyNewMods && before is not null)
@@ -332,7 +360,7 @@ public sealed class TopTierOnlyMod : IMod
         }
 
         var effectiveTags = new HashSet<string>(baseType.Tags, StringComparer.Ordinal);
-        foreach (var m in result.Mods)
+        foreach (var m in working.Mods)
         {
             if (m.Section != ModSection.Explicit && modCatalog.ByHash(m.Hash) is { AddedTags.Count: > 0 } implicitRow)
             {
@@ -341,13 +369,13 @@ public sealed class TopTierOnlyMod : IMod
             }
         }
 
-        int itemLevel = result.ItemLevel;
+        int itemLevel = working.ItemLevel;
         bool changed = false;
-        var updatedMods = new List<ItemMod>(result.Mods.Count);
+        var updatedMods = new List<ItemMod>(working.Mods.Count);
 
-        for (int i = 0; i < result.Mods.Count; i++)
+        for (int i = 0; i < working.Mods.Count; i++)
         {
-            var current = result.Mods[i];
+            var current = working.Mods[i];
 
             // 1. Implicits (base, Vaal corrupt, Synthesis, etc.)
             if (current.Section == ModSection.Implicit)
@@ -456,25 +484,26 @@ public sealed class TopTierOnlyMod : IMod
             updatedMods.Add(current);
         }
 
-        return changed ? result with { Mods = updatedMods } : result;
+        return changed ? working with { Mods = updatedMods } : working;
     }
 
     static string State(bool value) => value ? "ON" : "OFF";
 
     string RenderStatus() => string.Join('\n',
-        "=== [ TOP TIER ONLY v1.4.1 ] ===",
+        "=== [ TOP TIER ONLY v1.5.0 ] ===",
         "--- Mod Base ---",
-        $"  Status:                                    {State(Volatile.Read(ref _enabled))}  (/tto_toggle)",
-        $"  Using Currency - Top Item Tier Only:       {State(Volatile.Read(ref _craftItems))}  (/tto_items)",
-        $"  On Drop Ground Loot - Top Item Tier Only:  {State(Volatile.Read(ref _applyToGroundDrops))}  (/tto_drops)",
+        $"  Status:                        {State(Volatile.Read(ref _enabled))}  (/tto_toggle)",
+        $"  Using Currency:           {State(Volatile.Read(ref _craftItems))}  (/tto_items)",
+        $"  On Drop Ground Loot:  {State(Volatile.Read(ref _applyToGroundDrops))}  (/tto_drops)",
         "--- Max Rolls ---",
-        $"  Currency:                                  {State(Volatile.Read(ref _maxRollsCurrency))}  (/tto_maxroll)",
-        $"  On Drop Ground Loot:                       {State(Volatile.Read(ref _maxRollsGroundDrops))}  (/tto_drops_maxroll)",
-        $"  Crafting Bench:                            {State(Volatile.Read(ref _perfectCraftingBench))}  (/tto_bench)",
-        $"  Unique:                                    {State(Volatile.Read(ref _maxUniqueRolls))}  (/tto_uniques)",
-        $"  Implicit:                                  {State(Volatile.Read(ref _maxImplicitRolls))}  (/tto_implicits)",
+        $"  Currency:                    {State(Volatile.Read(ref _maxRollsCurrency))}  (/tto_maxroll)",
+        $"  On Drop Ground Loot:  {State(Volatile.Read(ref _maxRollsGroundDrops))}  (/tto_drops_maxroll)",
+        $"  Crafting Bench:            {State(Volatile.Read(ref _perfectCraftingBench))}  (/tto_bench)",
+        $"  Unique:                       {State(Volatile.Read(ref _maxUniqueRolls))}  (/tto_uniques)",
+        $"  Implicit:                      {State(Volatile.Read(ref _maxImplicitRolls))}  (/tto_implicits)",
+        $"  Base Item Percentile:    {State(Volatile.Read(ref _maxBasePercentile))}  (/tto_base)",
         "--- Exclude ---",
-        $"  Exclude Maps:                              {State(Volatile.Read(ref _excludeMaps))}  (/tto_maps)"
+        $"  Exclude Maps:              {State(Volatile.Read(ref _excludeMaps))}  (/tto_maps)"
     );
 
     void Save() => _mod.SaveSettings(new SettingsModel(
@@ -488,7 +517,8 @@ public sealed class TopTierOnlyMod : IMod
             Volatile.Read(ref _maxRollsGroundDrops),
             Volatile.Read(ref _perfectCraftingBench),
             Volatile.Read(ref _maxUniqueRolls),
-            Volatile.Read(ref _maxImplicitRolls)
+            Volatile.Read(ref _maxImplicitRolls),
+            Volatile.Read(ref _maxBasePercentile)
         ),
         Exclude: new ExcludeGroup(
             Volatile.Read(ref _excludeMaps)

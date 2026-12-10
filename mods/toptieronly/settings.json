@@ -14,13 +14,13 @@
         "craftItems": {
           "type": "bool",
           "default": true,
-          "label": "Using Currency - Top Item Tier Only",
+          "label": "Using Currency",
           "description": "Forces currency orbs (Alchemy, Alteration, Transmutation, Chaos, Regal, Exalted, etc.) on Magic/Rare items to roll the highest possible modifier tier allowed by the Item Level (/tto_items)."
         },
         "applyToGroundDrops": {
           "type": "bool",
           "default": false,
-          "label": "On Drop Ground Loot - Top Item Tier Only",
+          "label": "On Drop Ground Loot",
           "description": "Upgrades explicit modifiers on Magic/Rare items dropped on the ground to the highest possible tier allowed by the Item Level (/tto_drops)."
         }
       }
@@ -58,6 +58,12 @@
           "default": true,
           "label": "Implicit",
           "description": "Maximizes numeric values on Implicit modifiers (base, Vaal corrupted, Synthesis, etc.) when crafted or dropped (/tto_implicits)."
+        },
+        "maxBasePercentile": {
+          "type": "bool",
+          "default": true,
+          "label": "Base Item Percentile",
+          "description": "Maximizes base defence percentile rolls (Armour, Evasion, Energy Shield, Ward) when using a Sacred Orb, and on ground drops when ground loot options are active (/tto_base)."
         }
       }
     },
